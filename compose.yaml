@@ -1,0 +1,112 @@
+name: mt-monitoring
+x-app: &app
+  image: mt-monitoring-api:local
+  environment: &app-env
+    DATABASE_URL: postgresql+psycopg://mtmonitor:${POSTGRES_PASSWORD:?Jalankan scripts/setup-docker.py}@db:5432/mtmonitor
+    LAN_HOST: ${LAN_HOST:-}
+    API_PORT: 8001
+    WEB_PORT: ${DOCKER_WEB_PORT:-3001}
+    GPS_INTERVAL: 60
+    TRACKING_INTERVAL: 60
+    ETA_CONCURRENCY: ${ETA_CONCURRENCY:-4}
+    SIOD_ENABLED: ${SIOD_ENABLED:-true}
+    SIOD_INTERVAL: ${SIOD_INTERVAL:-600}
+    SIOD_HOST: ${SIOD_HOST:-10.101.133.64}
+    SIOD_PORT: ${SIOD_PORT:-6070}
+    SIOD_DATABASE: ${SIOD_DATABASE:-tembilahan_baru}
+    SIOD_USER: ${SIOD_USER:-pusat}
+    SIOD_PRESET: ${SIOD_PRESET:-RTH TBH PUSAT}
+    SIOD_DATETIME_STORAGE: ${SIOD_DATETIME_STORAGE:-utc}
+  volumes:
+    - runtime_data:/app/outputs
+  restart: unless-stopped
+services:
+  db:
+    image: postgis/postgis:16-3.5
+    environment:
+      POSTGRES_DB: mtmonitor
+      POSTGRES_USER: mtmonitor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Jalankan scripts/setup-docker.py}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DOCKER_DB_PORT:-5435}:5432"
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U mtmonitor -d mtmonitor"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  migrate:
+    <<: *app
+    command: [python, -m, alembic, -c, apps/api/alembic.ini, upgrade, head]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *app
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/ready',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  worker:
+    <<: *app
+    command: [python, services/worker/main.py]
+    healthcheck:
+      test: [CMD, python, scripts/check-worker.py]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    depends_on:
+      api:
+        condition: service_healthy
+  web:
+    image: mt-monitoring-web:local
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "0.0.0.0:${DOCKER_WEB_PORT:-3001}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  pgadmin:
+    image: dpage/pgadmin4:9.19
+    healthcheck:
+      test: [CMD, /venv/bin/python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1/misc/ping',timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      start_period: 60s
+      retries: 15
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Jalankan scripts/setup-docker.py}
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5052}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./docker/pgadmin-servers.json:/pgadmin4/servers.json:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  postgres_data:
+  runtime_data:
+  pgadmin_data:

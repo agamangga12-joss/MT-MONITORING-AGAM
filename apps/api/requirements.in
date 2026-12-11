@@ -1,0 +1,11 @@
+﻿fastapi
+uvicorn
+SQLAlchemy
+alembic
+psycopg[binary]
+pydantic-settings
+python-multipart
+openpyxl
+xlrd
+httpx
+pytest

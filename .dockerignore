@@ -1,0 +1,9 @@
+.git
+.venv
+.pytest_cache
+.env
+.env.docker
+outputs
+**/node_modules
+**/dist
+**/__pycache__
