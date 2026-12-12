@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict, SecretStr
 from fastapi.exceptions import RequestValidationError
@@ -21,6 +21,7 @@ from .reports import READINESS, readiness
 from .secrets import configured_integrations, update_integrations, FIELDS
 from .shipment_batches import commit_snapshot, SnapshotConflict
 from .secrets import public_siod_connection, update_siod_connection
+from . import api_access
 
 class SiodConnectionInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -33,7 +34,19 @@ app=FastAPI(title='MT & RTH Monitoring Local',version='0.1.0')
 web_hosts=['127.0.0.1','localhost']
 if settings.lan_host:
     web_hosts.append(settings.lan_host)
-app.add_middleware(TrustedHostMiddleware,allowed_hosts=[*web_hosts,'testserver'])
+trusted_hosts={*web_hosts,'testserver'}
+EXTERNAL_PATH='/api/v1/monitoring/posisi'
+
+@app.middleware('http')
+async def host_and_key_access(request:Request,call_next):
+    # Same Host check as before for every endpoint. Only the external Posisi MT endpoint
+    # may also be opened by a valid API key, so a key never reaches admin endpoints.
+    trusted=request.headers.get('host','').split(':')[0] in trusted_hosts
+    if request.url.path==EXTERNAL_PATH:
+        if not api_access.authorize(request.headers,trusted):
+            return JSONResponse({'code':'UNAUTHORIZED','message':'Akses ditolak. Sertakan API key yang valid pada header X-API-Key.','retryable':False},status_code=401)
+    elif not trusted: return PlainTextResponse('Invalid host header',status_code=400)
+    return await call_next(request)
 origins=[f'http://{host}:{port}' for host in web_hosts for port in [settings.web_port,settings.api_port]]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST','PATCH','DELETE'],allow_headers=['Content-Type','Idempotency-Key'])
 
@@ -251,6 +264,40 @@ def save_location_radii(data: LocationRadii):
         set_kv(session, 'location_radii', radii)
         audit(session, 'location_radii_updated', radii)
     return radii
+
+class ApiAccessModes(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    api_key:bool
+    trusted_host:bool
+
+class ApiKeyInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    name:str=Field(min_length=1,max_length=60)
+
+def api_access_state(): return {'modes':api_access.access_modes(),'keys':api_access.list_keys(),'trusted_hosts':sorted(web_hosts),'endpoint':EXTERNAL_PATH}
+
+@app.get('/api/v1/system/api-access')
+def get_api_access(): return api_access_state()
+
+@app.patch('/api/v1/system/api-access')
+def save_api_access(data:ApiAccessModes):
+    try: api_access.set_modes(data.api_key,data.trusted_host)
+    except ValueError as error: raise HTTPException(422,str(error))
+    with Session.begin() as session: audit(session,'api_access_modes_updated',data.model_dump())
+    return api_access_state()
+
+@app.post('/api/v1/system/api-access/keys',status_code=201)
+def create_api_key(data:ApiKeyInput):
+    try: created=api_access.create_key(data.name)
+    except ValueError as error: raise HTTPException(422,str(error))
+    with Session.begin() as session: audit(session,'api_key_created',{'id':created['id'],'name':created['name']})
+    return {**api_access_state(),'created':created}
+
+@app.delete('/api/v1/system/api-access/keys/{key_id}')
+def delete_api_key(key_id:str):
+    if not api_access.delete_key(key_id): raise HTTPException(404,'API key tidak ditemukan')
+    with Session.begin() as session: audit(session,'api_key_deleted',{'id':key_id})
+    return api_access_state()
 
 @app.get('/api/v1/system/status')
 def system_status():
