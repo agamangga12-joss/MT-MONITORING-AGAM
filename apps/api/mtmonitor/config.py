@@ -6,6 +6,8 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class Settings(BaseSettings):
     lan_host: str = ''
+    # Extra hostnames (comma separated) allowed to open the app, e.g. a domain behind a reverse proxy.
+    allowed_hosts: str = ''
     model_config = SettingsConfigDict(env_file=ROOT / '.env', extra='ignore')
     database_url: str = 'sqlite:///' + (ROOT / 'outputs/development.db').as_posix()
     api_port: int = 8001

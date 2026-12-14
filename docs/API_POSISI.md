@@ -6,7 +6,7 @@
 
 Diatur di menu **PENGELOLAAN → Integration Setting**. Dua mode dapat dicentang, minimal satu harus aktif:
 
-- **Trusted host** (default, perilaku lama): request diterima bila host ada pada `localhost`, `127.0.0.1`, atau `LAN_HOST`.
+- **Trusted host** (default, perilaku lama): request diterima bila host ada pada `localhost`, `127.0.0.1`, atau `LAN_HOST`. Domain di `ALLOWED_HOSTS` dapat membuka aplikasi tetapi tidak dianggap trusted host untuk API ini; dari domain tersebut gunakan API key.
 - **API key**: request dari mana pun diterima bila membawa key valid pada header `X-API-Key` atau `Authorization: Bearer <key>`.
 
 Bila keduanya aktif, salah satu yang terpenuhi sudah cukup. Perubahan berlaku langsung tanpa restart. Request ditolak dengan HTTP 401.

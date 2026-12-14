@@ -35,18 +35,21 @@ app=FastAPI(title='MT & RTH Monitoring Local',version='0.1.0')
 web_hosts=['127.0.0.1','localhost']
 if settings.lan_host:
     web_hosts.append(settings.lan_host)
+public_hosts=[h.strip().lower().split(':')[0] for h in settings.allowed_hosts.split(',') if h.strip()]
 trusted_hosts={*web_hosts,'testserver'}
+app_hosts={*trusted_hosts,*public_hosts}
 EXTERNAL_PATH='/api/v1/monitoring/posisi'
 
 @app.middleware('http')
 async def host_and_key_access(request:Request,call_next):
     # Same Host check as before for every endpoint. Only the external Posisi MT endpoint
     # may also be opened by a valid API key, so a key never reaches admin endpoints.
-    trusted=request.headers.get('host','').split(':')[0] in trusted_hosts
+    host=request.headers.get('host','').split(':')[0].lower()
+    trusted=host in trusted_hosts  # public domains never count as "trusted host" for the Posisi MT endpoint
     if request.url.path==EXTERNAL_PATH:
         if not api_access.authorize(request.headers,trusted):
             return JSONResponse({'code':'UNAUTHORIZED','message':'Akses ditolak. Sertakan API key yang valid pada header X-API-Key.','retryable':False},status_code=401)
-    elif not trusted: return PlainTextResponse('Invalid host header',status_code=400)
+    elif host not in app_hosts: return PlainTextResponse('Invalid host header',status_code=400)
     return await call_next(request)
 
 OPEN_PATHS={'/api/v1/health','/api/v1/ready','/api/v1/auth/login',EXTERNAL_PATH}
@@ -61,6 +64,7 @@ async def require_login(request:Request,call_next):
         request.state.user=user
     return await call_next(request)
 origins=[f'http://{host}:{port}' for host in web_hosts for port in [settings.web_port,settings.api_port]]
+origins+=[f'{scheme}://{host}{port}' for host in public_hosts for scheme in ('http','https') for port in ('',f':{settings.web_port}')]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST','PATCH','DELETE'],allow_headers=['Content-Type','Idempotency-Key'],allow_credentials=True)
 
 @app.patch('/api/v1/system/siod')

@@ -4,6 +4,7 @@ x-app: &app
   environment: &app-env
     DATABASE_URL: postgresql+psycopg://mtmonitor:${POSTGRES_PASSWORD:?Jalankan scripts/setup-docker.py}@db:5432/mtmonitor
     LAN_HOST: ${LAN_HOST:-}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     API_PORT: 8001
     WEB_PORT: ${DOCKER_WEB_PORT:-3001}
     GPS_INTERVAL: 60

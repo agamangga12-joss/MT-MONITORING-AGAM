@@ -85,3 +85,17 @@ def test_maintenance_in_monitoring_api_and_report():
     admin.post(f"/api/v1/repairs/{admin.get('/api/v1/repairs').json()[0]['id']}/finish")
     assert admin.get('/api/v1/monitoring').json()['rows'][0]['status']=='IDLE'
     assert anonymous().get('/api/v1/monitoring/posisi').json()[0]['posisi_aktual']=='PARKING_DEPOT'
+
+def test_allowed_public_host(monkeypatch):
+    from mtmonitor import main
+    monkeypatch.setattr(main,'app_hosts',{*main.app_hosts,'mt.example.test'})
+    monkeypatch.setattr(main,'origins',[*main.origins,'https://mt.example.test'])
+    c=anonymous()
+    assert c.get('/api/v1/health',headers={'host':'mt.example.test'}).status_code==200
+    assert c.get('/api/v1/health',headers={'host':'MT.Example.Test:443'}).status_code==200
+    assert c.get('/api/v1/health',headers={'host':'evil.example.test'}).status_code==400
+    # not a trusted host for the Posisi endpoint: its own rules (trusted host / API key) still apply
+    assert c.get('/api/v1/monitoring/posisi',headers={'host':'mt.example.test'}).status_code==401
+    r=c.post('/api/v1/auth/login',headers={'host':'mt.example.test','origin':'https://mt.example.test'},json={'username':'admin','password':'admin123'})
+    assert r.status_code==200
+    assert c.post('/api/v1/auth/login',headers={'host':'mt.example.test','origin':'https://evil.example.test'},json={'username':'admin','password':'admin123'}).status_code==403
