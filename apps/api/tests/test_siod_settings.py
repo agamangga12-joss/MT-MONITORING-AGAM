@@ -61,3 +61,20 @@ def test_saving_unchanged_connection_does_not_invalidate_running_pull(monkeypatc
     assert secrets.siod_connection()['revision']==revision
     secrets.update_integrations({'siod_password':'changed-password'})
     assert secrets.siod_connection()['revision']!=revision
+
+def test_database_is_a_saved_setting_and_used_by_the_client(monkeypatch,tmp_path):
+    monkeypatch.setattr(secrets,'SECRET_FILE',tmp_path/'settings.json')
+    assert secrets.public_siod_connection()['database']==secrets.settings.siod_database  # env default until set
+    old=secrets.siod_connection()['revision']
+    response=client.patch('/api/v1/system/siod',json={'host':'10.0.0.1','port':6070,'user':'operator','database':'belitung','password':'pw-test'})
+    assert response.status_code==200,response.text
+    assert response.json()['connection']['database']=='belitung'
+    assert client.get('/api/v1/system/status').json()['siod']['database']=='belitung'
+    connection=secrets.siod_connection()
+    assert connection['revision']!=old  # new database invalidates the previous snapshot
+    assert ScheduledClient(connection['password'],connection).database=='belitung'
+    # omitting the field keeps the saved database; blank or control characters are rejected
+    assert client.patch('/api/v1/system/siod',json={'host':'10.0.0.1','port':6070,'user':'operator'}).status_code==200
+    assert secrets.siod_connection()['database']=='belitung'
+    for bad in (' ','a\nb'): assert client.patch('/api/v1/system/siod',json={'host':'10.0.0.1','port':6070,'user':'operator','database':bad}).status_code==422
+    assert secrets.siod_connection()['database']=='belitung'

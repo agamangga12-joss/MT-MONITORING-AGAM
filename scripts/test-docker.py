@@ -10,8 +10,13 @@ for line in (ROOT/'.env.docker').read_text().splitlines():
         k,v=line.split('=',1);values[k]=v
 base='http://127.0.0.1:'+values.get('DOCKER_WEB_PORT','3001')
 results={}
+# Protected endpoints now need a login: use the admin account given in .env.docker (SMOKE_USER / SMOKE_PASSWORD).
+import http.cookiejar
+jar=http.cookiejar.CookieJar();opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+login=urllib.request.Request(base+'/api/v1/auth/login',json.dumps({'username':values.get('SMOKE_USER','admin'),'password':values.get('SMOKE_PASSWORD','admin123')}).encode(),{'Content-Type':'application/json'})
+opener.open(login,timeout=10).read()
 for path in ['/','/api/v1/health','/api/v1/ready','/api/v1/system/status','/api/v1/monitoring']:
-    with urllib.request.urlopen(base+path,timeout=10) as r:
+    with opener.open(base+path,timeout=10) as r:
         body=r.read();results[path]=r.status
         if path.endswith('/system/status'):
             data=json.loads(body)

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import create_engine, JSON, String, UniqueConstraint, Index, event
+from sqlalchemy import create_engine, JSON, String, UniqueConstraint, Index, event, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from .config import settings
 
@@ -117,6 +117,37 @@ class Audit(Base):
     at: Mapped[str] = mapped_column(default=now)
     action: Mapped[str]
     data: Mapped[dict] = mapped_column(JSON)
+
+class User(Base):
+    __tablename__ = 'users'
+    id: Mapped[str] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(100), default='')
+    password_hash: Mapped[str]
+    role: Mapped[str]  # admin | dispatcher | rtso | mekanik
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[str] = mapped_column(default=now)
+
+class UserSession(Base):
+    __tablename__ = 'user_sessions'
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(index=True)
+    expires_at: Mapped[str]
+    last_seen: Mapped[str] = mapped_column(default=now)
+
+class Repair(Base):
+    __tablename__ = 'repair_records'
+    id: Mapped[str] = mapped_column(primary_key=True)
+    plate: Mapped[str] = mapped_column(index=True)
+    description: Mapped[str]
+    est_return: Mapped[str]
+    started_at: Mapped[str] = mapped_column(default=now)
+    created_by: Mapped[str] = mapped_column(default='')
+    finished_at: Mapped[str | None]
+    finished_by: Mapped[str | None]
+    # At most one open repair per plate (finished_at IS NULL).
+    __table_args__ = (Index('uq_repair_open_plate', 'plate', unique=True,
+                            sqlite_where=text('finished_at IS NULL'), postgresql_where=text('finished_at IS NULL')),)
 
 def get_kv(s, key, default=None):
     row = s.get(KV, key)

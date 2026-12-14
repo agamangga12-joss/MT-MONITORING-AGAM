@@ -11,11 +11,11 @@ const providers=[{field:'api_key_elnusa',label:'Elnusa GPS',name:'Elnusa'},
 
 export function SystemSettings({system,busy,request,onAction,onRefresh,onNotify,onQueue,onManualImport}:Props){
   const [keys,setKeys]=useState({api_key_elnusa:'',api_key_petrofin:'',google_routes_api_key:''})
-  const [connection,setConnection]=useState<{host:string,port:number,user:string,password:string}|null>(null)
+  const [connection,setConnection]=useState<{host:string,port:number,database:string,user:string,password:string}|null>(null)
   const [dirty,setDirty]=useState(false)
   useEffect(()=>{
-    if(system?.siod&&!dirty)setConnection({host:system.siod.host,port:system.siod.port,user:system.siod.user,password:''})
-  },[system?.siod?.host,system?.siod?.port,system?.siod?.user,dirty])
+    if(system?.siod&&!dirty)setConnection({host:system.siod.host,port:system.siod.port,database:system.siod.database,user:system.siod.user,password:''})
+  },[system?.siod?.host,system?.siod?.port,system?.siod?.database,system?.siod?.user,dirty])
   const siod=system?.siod
   return <>
     <div className="settings-panels">
@@ -42,7 +42,7 @@ export function SystemSettings({system,busy,request,onAction,onRefresh,onNotify,
       <section className="panel settings-card">
         <div className="settings-title"><span className="settings-icon"><Server size={21}/></span><div><h2>Pengaturan SIOD</h2><p>Akses server dan penarikan shipment otomatis.</p></div></div>
         <form onSubmit={event=>{event.preventDefault();if(!connection)return;onAction(async()=>{
-          await request('/system/siod','PATCH',{host:connection.host.trim(),port:connection.port,user:connection.user.trim(),...(connection.password?{password:connection.password}:{})})
+          await request('/system/siod','PATCH',{host:connection.host.trim(),port:connection.port,database:connection.database.trim(),user:connection.user.trim(),...(connection.password?{password:connection.password}:{})})
           setConnection({...connection,password:''});setDirty(false);await onRefresh()
           onNotify('Pengaturan SIOD tersimpan. Dipakai pada penarikan berikutnya tanpa restart.')
         })}}>
@@ -50,6 +50,7 @@ export function SystemSettings({system,busy,request,onAction,onRefresh,onNotify,
             <div className="settings-field"><label htmlFor="siod-host">Server SIOD</label><input id="siod-host" type="text" required maxLength={253} autoComplete="off" spellCheck={false} placeholder="Alamat IP atau hostname" value={connection?.host||''} onChange={event=>{if(connection){setConnection({...connection,host:event.target.value});setDirty(true)}}}/></div>
             <div className="settings-field"><label htmlFor="siod-port">Port</label><input id="siod-port" type="number" required min={1} max={65535} step={1} value={connection?.port??''} onChange={event=>{if(connection){setConnection({...connection,port:Number(event.target.value)});setDirty(true)}}}/></div>
           </div>
+          <div className="settings-field"><label htmlFor="siod-database">Database SIOD</label><input id="siod-database" type="text" required maxLength={100} autoComplete="off" spellCheck={false} placeholder="Nama database SIOD" value={connection?.database||''} onChange={event=>{if(connection){setConnection({...connection,database:event.target.value});setDirty(true)}}}/></div>
           <div className="settings-field"><label htmlFor="siod-user">Username SIOD</label><input id="siod-user" type="text" required maxLength={100} autoComplete="off" value={connection?.user||''} onChange={event=>{if(connection){setConnection({...connection,user:event.target.value});setDirty(true)}}}/></div>
           <div className="settings-field"><div className="settings-label"><label htmlFor="siod-password">Password SIOD</label><span className={'badge '+(siod?.configured?'green':'amber')}>{siod?.configured?'Tersimpan':'Belum diisi'}</span></div><input id="siod-password" type="password" autoComplete="new-password" maxLength={4096} value={connection?.password||''} placeholder={siod?.configured?'Kosongkan jika password tidak diubah':'Masukkan password SIOD'} onChange={event=>{if(connection){setConnection({...connection,password:event.target.value});setDirty(true)}}}/></div>
           <p className="settings-help">Server diisi tanpa http:// atau nomor port. Password kosong mempertahankan password sebelumnya. Pengaturan berlaku untuk penarikan berikutnya.</p>

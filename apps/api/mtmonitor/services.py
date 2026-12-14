@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import select
-from .db import Vehicle, Spbu, Shipment, Tracking, TrackingEvent, Observation, Job, DepotEta, Road, get_kv, set_kv
+from .db import Vehicle, Spbu, Shipment, Tracking, TrackingEvent, Observation, Job, DepotEta, Road, Repair, get_kv, set_kv
 from .domain import DEFAULT_RADII, calculate, choose_destination, dt, iso, advance, fresh, travel, DEPOT
 from .routing import route
 
@@ -33,6 +33,16 @@ def eta_snapshots(s):
 def restriction_revision(s):
     return sorted([[road.id,road.revision] for road in s.scalars(select(Road)) if road.data.get('active',True)])
 
+def repair_dict(r,now):
+    est=dt(r.est_return)
+    return {'id':r.id,'plate':r.plate,'description':r.description,'est_return':iso(est),'started_at':r.started_at,
+            'created_by':r.created_by,'finished_at':r.finished_at,'finished_by':r.finished_by,
+            'overdue':bool(not r.finished_at and est and est<now)}
+
+def open_repairs(s):
+    now=datetime.now(timezone.utc)
+    return {r.plate:repair_dict(r,now) for r in s.scalars(select(Repair).where(Repair.finished_at.is_(None)))}
+
 def monitoring(s):
     now=datetime.now(timezone.utc);gps=selected_gps(s)
     latest={}
@@ -40,7 +50,7 @@ def monitoring(s):
         latest[sh.plate]=sh
     states={t.shipment_id:t.state for t in s.scalars(select(Tracking))}
     etas=eta_snapshots(s);revision=restriction_revision(s)
-    rows=[]
+    rows=[];repairs=open_repairs(s)
     for v in s.scalars(select(Vehicle).where(Vehicle.active==True).order_by(Vehicle.plate)):
         sh=latest.get(v.plate);source=sh.source if sh else None;state=states.get(sh.id,{}) if sh else {};g=gps.get(v.plate)
         calc=calculate(source,state,now);eta=etas.get(sh.id,{}) if sh else {}
@@ -62,7 +72,9 @@ def monitoring(s):
         if calc['actual'] in ('IDLE','FILLING SHED'):
             depot_eta=None;distance=None;calculated_at=None;eta_state='not_applicable'
             note='Tidak ada perjalanan aktif' if calc['actual']=='IDLE' else 'Menunggu Gate Out'
-        rows.append(dict(plate=v.plate,capacity=v.capacity,**calc,shipment=source,shipment_id=sh.id if sh else None,tracking=state,gps=g,gps_fresh=fresh(g,now),
+        repair=repairs.get(v.plate)
+        if repair: calc['status']='Maintenance'
+        rows.append(dict(plate=v.plate,capacity=v.capacity,maintenance=repair,**calc,shipment=source,shipment_id=sh.id if sh else None,tracking=state,gps=g,gps_fresh=fresh(g,now),
             position_eta=depot_eta,depot_eta=depot_eta,remaining_distance_km=distance,
             eta_state=eta_state,eta_note=note,eta_calculated_at=calculated_at,
             eta_last_attempt_at=eta.get('last_attempt_at'),eta_source_actual=eta.get('source_actual')))

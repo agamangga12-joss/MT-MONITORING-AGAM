@@ -16,7 +16,8 @@ def readiness(snapshot):
     now=datetime.now(timezone.utc)
     for i,r in enumerate(snapshot['rows'],2):
         row=ET.SubElement(data,tag('row'),{'r':str(i)})
-        values=[r['plate'],READINESS[r['actual']],(dt(r.get('depot_eta',r.get('position_eta'))) if r.get('depot_eta',r.get('position_eta')) else now).astimezone(WIB).strftime('%Y-%m-%d %H:%M:%S')]
+        eta=None if r.get('maintenance') else r.get('depot_eta',r.get('position_eta'))
+        values=[r['plate'],'UNAVAILABLE' if r.get('maintenance') else READINESS[r['actual']],(dt(eta) if eta else now).astimezone(WIB).strftime('%Y-%m-%d %H:%M:%S')]
         for j,value in enumerate(values):
             attrs={'r':chr(65+j)+str(i),'t':'inlineStr'}
             if sample is not None and len(sample)>j and sample[j].get('s'): attrs['s']=sample[j].get('s')

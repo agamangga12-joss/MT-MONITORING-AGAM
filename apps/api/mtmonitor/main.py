@@ -3,7 +3,7 @@ import json
 import math
 import uuid
 from datetime import datetime, timezone
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Response as FastResponse
 from fastapi.responses import JSONResponse, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,22 +12,23 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select, text, delete
 from sqlalchemy.exc import IntegrityError
 from .config import settings, ROOT
-from .db import Session, Vehicle, Spbu, Shipment, Batch, Road, Job, Tracking, Audit, RouteCache, get_kv, set_kv
+from .db import Session, User, Repair, Vehicle, Spbu, Shipment, Batch, Road, Job, Tracking, Audit, RouteCache, get_kv, set_kv
 from .domain import plate, spbu, iso, dt, point, DEPOT, fresh, DEFAULT_RADII
 from .importer import parse_excel, ImportErrorDetail
-from .services import monitoring, enqueue
+from .services import monitoring, enqueue, repair_dict
 from .routing import route, google
 from .reports import READINESS, readiness
 from .secrets import configured_integrations, update_integrations, FIELDS
 from .shipment_batches import commit_snapshot, SnapshotConflict
 from .secrets import public_siod_connection, update_siod_connection
-from . import api_access
+from . import api_access, auth
 
 class SiodConnectionInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     host:str=Field(min_length=1,max_length=253)
     port:int=Field(ge=1,le=65535,strict=True)
     user:str=Field(min_length=1,max_length=100)
+    database:str|None=Field(default=None,max_length=100)
     password:SecretStr|None=None
 
 app=FastAPI(title='MT & RTH Monitoring Local',version='0.1.0')
@@ -47,15 +48,27 @@ async def host_and_key_access(request:Request,call_next):
             return JSONResponse({'code':'UNAUTHORIZED','message':'Akses ditolak. Sertakan API key yang valid pada header X-API-Key.','retryable':False},status_code=401)
     elif not trusted: return PlainTextResponse('Invalid host header',status_code=400)
     return await call_next(request)
+
+OPEN_PATHS={'/api/v1/health','/api/v1/ready','/api/v1/auth/login',EXTERNAL_PATH}
+@app.middleware('http')
+async def require_login(request:Request,call_next):
+    # Every API route needs a logged-in session except health checks, login and the
+    # external Posisi MT endpoint (which keeps its own host / API-key rules).
+    path=request.url.path
+    if request.method!='OPTIONS' and path.startswith('/api/') and path not in OPEN_PATHS:
+        user=auth.user_for_token(request.cookies.get(auth.COOKIE))
+        if not user: return JSONResponse({'code':'LOGIN_REQUIRED','message':'Silakan login terlebih dahulu.','retryable':False},status_code=401)
+        request.state.user=user
+    return await call_next(request)
 origins=[f'http://{host}:{port}' for host in web_hosts for port in [settings.web_port,settings.api_port]]
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST','PATCH','DELETE'],allow_headers=['Content-Type','Idempotency-Key'])
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST','PATCH','DELETE'],allow_headers=['Content-Type','Idempotency-Key'],allow_credentials=True)
 
 @app.patch('/api/v1/system/siod')
 def save_siod_connection(data:SiodConnectionInput):
-    try: update_siod_connection(data.host,data.port,data.user,data.password.get_secret_value() if data.password else None)
+    try: update_siod_connection(data.host,data.port,data.user,data.password.get_secret_value() if data.password else None,data.database)
     except ValueError as error: raise HTTPException(422,str(error))
     with Session.begin() as session:
-        audit(session,'siod_connection_updated',{'host':data.host,'port':data.port,'user':data.user,'password_changed':bool(data.password and data.password.get_secret_value())})
+        audit(session,'siod_connection_updated',{'host':data.host,'port':data.port,'user':data.user,'database':data.database,'password_changed':bool(data.password and data.password.get_secret_value())})
     return {'saved':True,'connection':public_siod_connection(),'configured':configured_integrations()['SIOD']}
 
 @app.exception_handler(RequestValidationError)
@@ -114,6 +127,137 @@ def ready():
         return {'ready':True}
     except Exception: raise HTTPException(503,'Database belum siap; jalankan migrasi')
 
+
+def need_role(request:Request,*roles):
+    user=request.state.user
+    if user['role'] not in roles: raise HTTPException(403,'Peran Anda tidak memiliki akses untuk tindakan ini')
+    return user
+
+class LoginInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    username:str=Field(max_length=100)
+    password:str=Field(max_length=200)
+
+@app.post('/api/v1/auth/login')
+def login(data:LoginInput,response:FastResponse):
+    try: result=auth.login(data.username,data.password)
+    except PermissionError as error: raise HTTPException(429,str(error))
+    if not result: raise HTTPException(401,'Username atau password salah')
+    token,user=result
+    response.set_cookie(auth.COOKIE,token,max_age=auth.SESSION_HOURS*3600,httponly=True,samesite='lax',path='/')
+    return {'user':user,'default_password':user['username']==auth.DEFAULT_ADMIN[0] and _has_default_password(user['id'])}
+
+def _has_default_password(user_id):
+    with Session() as s:
+        u=s.get(User,user_id)
+        return bool(u and auth.verify_password(auth.DEFAULT_ADMIN[1],u.password_hash))
+
+@app.post('/api/v1/auth/logout')
+def logout(request:Request,response:FastResponse):
+    auth.logout(request.cookies.get(auth.COOKIE));response.delete_cookie(auth.COOKIE,path='/')
+    return {'saved':True}
+
+@app.get('/api/v1/auth/me')
+def me(request:Request): return {'user':request.state.user}
+
+ROLE_PATTERN='^(admin|dispatcher|rtso|mekanik)$'
+class UserInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    username:str|None=Field(default=None,max_length=50)
+    name:str=Field(default='',max_length=100)
+    password:str|None=Field(default=None,max_length=128)
+    role:str=Field(pattern=ROLE_PATTERN)
+    active:bool=True
+
+@app.get('/api/v1/users')
+def list_users(request:Request):
+    need_role(request,'admin')
+    with Session() as s: return [auth.public_user(u) for u in s.scalars(select(User).order_by(User.username))]
+
+def _admin_count(s): return len(list(s.scalars(select(User.id).where(User.role=='admin',User.active==True))))
+
+@app.post('/api/v1/users',status_code=201)
+def create_user(request:Request,data:UserInput):
+    need_role(request,'admin')
+    try: name=auth.normalize_username(data.username or '');password=auth.check_password(data.password or '')
+    except ValueError as error: raise HTTPException(422,str(error))
+    with Session.begin() as s:
+        if s.scalar(select(User).where(User.username==name)): raise HTTPException(409,'Username sudah digunakan')
+        user=User(id=uuid.uuid4().hex,username=name,name=data.name.strip(),password_hash=auth.hash_password(password),role=data.role,active=data.active)
+        s.add(user);audit(s,'user_created',{'username':name,'role':data.role,'by':request.state.user['username']})
+        return auth.public_user(user)
+
+@app.patch('/api/v1/users/{user_id}')
+def update_user(request:Request,user_id:str,data:UserInput):
+    actor=need_role(request,'admin')
+    with Session.begin() as s:
+        user=require(s.get(User,user_id))
+        if user.id==actor['id'] and (data.role!='admin' or not data.active): raise HTTPException(422,'Anda tidak dapat menurunkan peran atau menonaktifkan akun Anda sendiri')
+        if user.role=='admin' and user.active and (data.role!='admin' or not data.active) and _admin_count(s)<=1: raise HTTPException(422,'Minimal harus ada satu akun admin aktif')
+        revoke=data.role!=user.role or not data.active
+        user.name=data.name.strip();user.role=data.role;user.active=data.active
+        if data.password:
+            try: user.password_hash=auth.hash_password(auth.check_password(data.password))
+            except ValueError as error: raise HTTPException(422,str(error))
+            revoke=True
+        if revoke and user.id!=actor['id']: auth.revoke_user_sessions(s,user.id)
+        audit(s,'user_updated',{'username':user.username,'role':user.role,'active':user.active,'password_changed':bool(data.password),'by':actor['username']})
+        return auth.public_user(user)
+
+@app.delete('/api/v1/users/{user_id}')
+def delete_user(request:Request,user_id:str):
+    actor=need_role(request,'admin')
+    with Session.begin() as s:
+        user=require(s.get(User,user_id))
+        if user.id==actor['id']: raise HTTPException(422,'Anda tidak dapat menghapus akun Anda sendiri')
+        if user.role=='admin' and user.active and _admin_count(s)<=1: raise HTTPException(422,'Minimal harus ada satu akun admin aktif')
+        auth.revoke_user_sessions(s,user.id);s.delete(user)
+        audit(s,'user_deleted',{'username':user.username,'by':actor['username']})
+    return {'saved':True}
+
+REPAIR_ROLES=('admin','mekanik')
+class RepairInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    plate:str=Field(min_length=1,max_length=30)
+    description:str=Field(min_length=1,max_length=500)
+    est_return:str=Field(min_length=1,max_length=40)
+
+@app.get('/api/v1/repairs')
+def list_repairs():
+    now=datetime.now(timezone.utc)
+    with Session() as s: return [repair_dict(r,now) for r in s.scalars(select(Repair).where(Repair.finished_at.is_(None)).order_by(Repair.est_return))]
+
+@app.get('/api/v1/repairs/history')
+def repair_history(limit:int=500):
+    now=datetime.now(timezone.utc)
+    with Session() as s: return [repair_dict(r,now) for r in s.scalars(select(Repair).where(Repair.finished_at.is_not(None)).order_by(Repair.finished_at.desc()).limit(max(1,min(limit,2000))))]
+
+@app.post('/api/v1/repairs',status_code=201)
+def add_repair(request:Request,data:RepairInput):
+    user=need_role(request,*REPAIR_ROLES)
+    p=plate(data.plate)
+    try: est=iso(dt(data.est_return))
+    except ValueError: raise HTTPException(422,'Est. Kembali Operasi tidak valid')
+    description=data.description.strip()
+    if not description: raise HTTPException(422,'Deskripsi kerusakan wajib diisi')
+    with Session.begin() as s:
+        vehicle=s.get(Vehicle,p)
+        if not vehicle or not vehicle.active: raise HTTPException(422,'No. Polisi harus MT aktif yang terdaftar di Master MT')
+        if s.scalar(select(Repair).where(Repair.plate==p,Repair.finished_at.is_(None))): raise HTTPException(409,'MT ini sudah ada di Daftar MT Rusak')
+        repair=Repair(id=uuid.uuid4().hex,plate=p,description=description,est_return=est,created_by=user['username'])
+        s.add(repair);audit(s,'repair_started',{'plate':p,'by':user['username']})
+        return repair_dict(repair,datetime.now(timezone.utc))
+
+@app.post('/api/v1/repairs/{repair_id}/finish')
+def finish_repair(request:Request,repair_id:str):
+    user=need_role(request,*REPAIR_ROLES)
+    with Session.begin() as s:
+        repair=require(s.get(Repair,repair_id))
+        if repair.finished_at: raise HTTPException(409,'Perbaikan ini sudah ditandai selesai')
+        repair.finished_at=datetime.now(timezone.utc).isoformat();repair.finished_by=user['username']
+        audit(s,'repair_finished',{'plate':repair.plate,'by':user['username']})
+        return repair_dict(repair,datetime.now(timezone.utc))
+
 @app.get('/api/v1/monitoring')
 def monitor():
     with Session() as s: return monitoring(s)
@@ -129,7 +273,8 @@ def posisi_mt():
     with Session() as session:
         rows = monitoring(session)['rows']
         positions = {
-            row['plate']: PosisiMT(no_polisi=row['plate'], eta_depot=row['depot_eta'] or requested_at, posisi_aktual=READINESS[row['actual']])
+            row['plate']: (PosisiMT(no_polisi=row['plate'], eta_depot=requested_at, posisi_aktual='Unavailable') if row.get('maintenance')
+                           else PosisiMT(no_polisi=row['plate'], eta_depot=row['depot_eta'] or requested_at, posisi_aktual=READINESS[row['actual']]))
             for row in rows
         }
         for plate_id in session.scalars(select(Vehicle.plate).where(Vehicle.active.is_(False))):

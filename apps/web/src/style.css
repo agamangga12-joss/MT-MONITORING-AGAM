@@ -35,3 +35,37 @@
 .settings-error svg{vertical-align:-2px}
 @media(max-width:760px){.mode-options{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.mode-option{transition:none}.mode-option:active{transform:none}}
+
+/* Login, accounts and repair list */
+.login-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f5f6f3}
+.login-card{width:min(380px,100%);background:#fff;border:1px solid #e2e7dc;border-radius:14px;padding:32px 28px;box-shadow:0 16px 60px #23321c1f;display:grid;gap:4px}
+.login-card .brand-icon{margin-bottom:12px}
+.login-card h1{margin:0;font-size:20px;line-height:1.15;letter-spacing:-.02em;color:#35492d}
+.login-card p{margin:4px 0 14px;font-size:12px;color:#8a9484;line-height:1.5}
+.login-submit{margin-top:8px;padding:12px 13px;font-size:13px}
+.field{display:block;font-size:11px;color:#6f7e63;margin:10px 0 0;font-weight:550}
+.field input,.field select,.field textarea,.combo-input input{display:block;width:100%;margin-top:6px;padding:11px 12px;font-size:13px;border:1px solid #dfe4dc;border-radius:7px;background:#fff;color:#29352b;font-weight:400}
+.field textarea{resize:vertical;min-height:72px;font:inherit}
+.field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible,.combo-input input:focus-visible{outline:2px solid #75994e;outline-offset:1px;border-color:#75994e}
+button:active:not(:disabled){transform:scale(.97);transition:transform .1s ease-out}
+.check{display:flex!important;align-items:center;gap:9px;margin:16px 0 0!important;font-size:12px!important;color:#6f7e63!important}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+.toolbar-actions{display:flex;align-items:center;gap:12px}
+.toolbar-actions .search{margin:0}
+.logout-button{padding:7px;border-radius:50%;color:#8a9484}
+td.wrap{white-space:normal;min-width:220px;max-width:380px;line-height:1.5}
+td .badge{margin-left:8px;vertical-align:middle}
+.finish-button{font-size:10px;font-weight:650;letter-spacing:.3px;color:#4f772f;border-color:#c9d9bb;background:#f4f8ef}
+.finish-button:hover{background:#e8f1de;border-color:#9fbb85}
+.combo{position:relative;margin-top:6px}
+.combo-input{position:relative}
+.combo-input input{margin-top:0;padding-right:34px}
+.combo-input svg{position:absolute;right:11px;top:50%;transform:translateY(-50%);color:#9aa28f;pointer-events:none}
+.combo-list{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:220px;overflow:auto;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid #dfe4dc;border-radius:8px;box-shadow:0 10px 30px #23321c26}
+.combo-list li{padding:9px 10px;border-radius:5px;font-size:13px;color:#495347;cursor:pointer}
+.combo-list li.hover{background:#edf3e6}
+.combo-list li.selected{color:#4f772f;font-weight:650}
+.combo-list .combo-empty{color:#9aa28f;cursor:default;font-size:12px}
+.combo-required{position:absolute;opacity:0;height:1px;width:1px;bottom:0;left:50%;pointer-events:none;border:0;padding:0}
+@media (max-width:760px){.toolbar-actions{flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){button:active:not(:disabled){transform:none}}

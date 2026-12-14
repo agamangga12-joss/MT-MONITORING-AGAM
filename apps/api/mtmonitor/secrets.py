@@ -67,7 +67,7 @@ def siod_connection():
     return {'host':data.get('siod_host',settings.siod_host),
             'port':data.get('siod_port',settings.siod_port),
             'user':data.get('siod_user',settings.siod_user),
-            'database':settings.siod_database,
+            'database':data.get('siod_database',settings.siod_database),
             'password':data.get('siod_password',settings.siod_password),
             'revision':data.get('siod_connection_revision','env-default')}
 
@@ -75,7 +75,7 @@ def public_siod_connection():
     connection=siod_connection()
     return {key:connection[key] for key in ('host','port','user','database')}
 
-def update_siod_connection(host,port,user,password=None):
+def update_siod_connection(host,port,user,password=None,database=None):
     import ipaddress,re,uuid
     host=host.strip();user=user.strip()
     try: ipaddress.ip_address(host)
@@ -84,14 +84,19 @@ def update_siod_connection(host,port,user,password=None):
             raise ValueError('Server harus berupa alamat IP atau hostname, tanpa protokol atau port')
     if type(port) is not int or not 1<=port<=65535: raise ValueError('Port harus 1 sampai 65535')
     if not user or len(user)>100 or any(ord(c)<32 for c in user): raise ValueError('Username SIOD tidak valid')
+    if database is not None:
+        database=database.strip()
+        if not database or len(database)>100 or any(ord(c)<32 for c in database): raise ValueError('Database SIOD tidak valid')
     if password is not None and (len(password)>4096 or any(ord(c)<32 for c in password)):
         raise ValueError('Password SIOD tidak valid')
     with WRITE_LOCK:
         data=saved_secrets()
         changed=(host!=data.get('siod_host',settings.siod_host) or port!=data.get('siod_port',settings.siod_port)
                  or user!=data.get('siod_user',settings.siod_user)
+                 or (database is not None and database!=data.get('siod_database',settings.siod_database))
                  or bool(password and password!=data.get('siod_password',settings.siod_password)))
         data.update(siod_host=host,siod_port=port,siod_user=user)
+        if database is not None: data['siod_database']=database
         if changed: data['siod_connection_revision']=uuid.uuid4().hex
         if password: data['siod_password']=password
         _write_secret_data(data)

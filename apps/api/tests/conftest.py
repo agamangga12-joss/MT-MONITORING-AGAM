@@ -14,8 +14,24 @@ import pytest
 from mtmonitor.db import Base,engine
 atexit.register(engine.dispose)
 
+from starlette.testclient import TestClient
+from mtmonitor import auth
+from mtmonitor.db import Session,User,UserSession
+TEST_TOKEN='test-session-token'
+_original_init=TestClient.__init__
+def _logged_in_init(self,*args,**kwargs):
+    # Existing tests run as a logged-in admin; auth tests call client.cookies.clear().
+    _original_init(self,*args,**kwargs);self.cookies.set(auth.COOKIE,TEST_TOKEN)
+TestClient.__init__=_logged_in_init
+
 @pytest.fixture(autouse=True)
 def clean_database():
     Base.metadata.create_all(engine)
+    auth._failures.clear()
+    with Session.begin() as s:
+        auth.ensure_default_admin(s);s.flush()
+        admin=s.query(User).filter_by(username='admin').one()
+        s.add(UserSession(token_hash=auth._hash_token(TEST_TOKEN),user_id=admin.id,
+                          expires_at=(auth._now()+auth.timedelta(hours=1)).isoformat()))
     yield
     Base.metadata.drop_all(engine)
