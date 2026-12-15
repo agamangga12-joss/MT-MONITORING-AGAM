@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 WIB = timezone(timedelta(hours=7))
-DEPOT = {'lat': -0.5004863899207542, 'lng': 102.94380102975123}
+DEPOT = {'lat': -2.7500996439752052, 'lng': 107.64356959603197}
 STAGES = ['IDLE', 'FILLING SHED', 'OTW SPBU', 'BONGKAR SPBU', 'OTW DEPOT', 'SUDAH SAMPAI DEPOT']
 
 def plate(v): return re.sub('[^A-Z0-9]', '', str(v).upper())

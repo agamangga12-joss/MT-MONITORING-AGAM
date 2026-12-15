@@ -22,7 +22,7 @@ type Job={id:string,kind:string,status:string,requested_at:string,error?:string,
 type SiodStatus={enabled:boolean,configured:boolean,interval:number,host:string,port:number,database:string,user:string,preset:string,status:{ok?:boolean,last_success?:string,last_attempt?:string,error?:string,rows?:number,unchanged?:boolean,from_wib?:string,through_wib?:string},schedule:{next_run?:string}}
 type Radii={spbu:number,depot:number}
 type System={radii:Radii,siod:SiodStatus,database:string,time:string,worker:{heartbeat?:string},configured:Record<string,boolean>,providers:Record<string,{ok:boolean,error?:string,last_success?:string,records?:number}>,jobs:Job[]}
-const DEPOT:Point={lat:-.5004863899207542,lng:102.94380102975123}
+const DEPOT:Point={lat:-2.7500996439752052,lng:107.64356959603197}
 const date=(v?:string|null)=>v?new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'medium',timeStyle:'short'}).format(new Date(v))+' WIB':'—'
 const time=(v?:string|null)=>v?new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit'}).format(new Date(v))+' WIB':'—'
 const num=(v?:number|null)=>v==null?'—':new Intl.NumberFormat('id-ID',{maximumFractionDigits:2}).format(v)
