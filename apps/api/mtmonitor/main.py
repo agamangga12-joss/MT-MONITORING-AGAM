@@ -37,6 +37,7 @@ if settings.lan_host:
     web_hosts.append(settings.lan_host)
 public_hosts=[h.strip().lower().split(':')[0] for h in settings.allowed_hosts.split(',') if h.strip()]
 trusted_hosts={*web_hosts,'testserver'}
+trusted_api_domains={'system-agam.my.id'}
 app_hosts={*trusted_hosts,*public_hosts}
 EXTERNAL_PATH='/api/v1/monitoring/posisi'
 
@@ -45,7 +46,8 @@ async def host_and_key_access(request:Request,call_next):
     # Same Host check as before for every endpoint. Only the external Posisi MT endpoint
     # may also be opened by a valid API key, so a key never reaches admin endpoints.
     host=request.headers.get('host','').split(':')[0].lower()
-    trusted=host in trusted_hosts  # public domains never count as "trusted host" for the Posisi MT endpoint
+    trusted=host in trusted_hosts or (request.url.path==EXTERNAL_PATH and any(
+        host==domain or host.endswith('.'+domain) for domain in trusted_api_domains))
     if request.url.path==EXTERNAL_PATH:
         if not api_access.authorize(request.headers,trusted):
             return JSONResponse({'code':'UNAUTHORIZED','message':'Akses ditolak. Sertakan API key yang valid pada header X-API-Key.','retryable':False},status_code=401)
@@ -423,7 +425,7 @@ class ApiKeyInput(BaseModel):
     model_config=ConfigDict(extra='forbid')
     name:str=Field(min_length=1,max_length=60)
 
-def api_access_state(): return {'modes':api_access.access_modes(),'keys':api_access.list_keys(),'trusted_hosts':sorted(web_hosts),'endpoint':EXTERNAL_PATH}
+def api_access_state(): return {'modes':api_access.access_modes(),'keys':api_access.list_keys(),'trusted_hosts':sorted(set(web_hosts)|trusted_api_domains|{f'*.{domain}' for domain in trusted_api_domains}),'endpoint':EXTERNAL_PATH}
 
 @app.get('/api/v1/system/api-access')
 def get_api_access(): return api_access_state()

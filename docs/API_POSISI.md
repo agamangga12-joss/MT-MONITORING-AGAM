@@ -6,7 +6,7 @@
 
 Diatur di menu **PENGELOLAAN → Integration Setting**. Dua mode dapat dicentang, minimal satu harus aktif:
 
-- **Trusted host** (default, perilaku lama): request diterima bila host ada pada `localhost`, `127.0.0.1`, atau `LAN_HOST`. Domain di `ALLOWED_HOSTS` dapat membuka aplikasi tetapi tidak dianggap trusted host untuk API ini; dari domain tersebut gunakan API key.
+- **Trusted host** (default): menerima localhost, 127.0.0.1, LAN_HOST, system-agam.my.id, dan semua subdomainnya untuk API Posisi MT. Domain lain di ALLOWED_HOSTS tidak otomatis menjadi trusted host API ini.
 - **API key**: request dari mana pun diterima bila membawa key valid pada header `X-API-Key` atau `Authorization: Bearer <key>`.
 
 Bila keduanya aktif, salah satu yang terpenuhi sudah cukup. Perubahan berlaku langsung tanpa restart. Request ditolak dengan HTTP 401.
@@ -15,7 +15,7 @@ Bila keduanya aktif, salah satu yang terpenuhi sudah cukup. Perubahan berlaku la
 
 Tombol **Generate API** membuat key bernama (`mtm_...`). Key lengkap hanya tampil sekali; yang tersimpan hanya hash SHA-256 di file rahasia aplikasi (di luar database dan backup). Key dapat dihapus kapan saja dan langsung tidak berlaku. Maksimal 20 key.
 
-API key hanya berlaku untuk API Posisi MT. Halaman web dan endpoint pengelolaan lain tetap hanya bisa dibuka dari host terpercaya.
+API key hanya berlaku untuk API Posisi MT. Hostname domain tepercaya hanya membuka endpoint Posisi MT; halaman web dan endpoint pengelolaan tetap mengikuti aturan host dan login aplikasi.
 
 Contoh dari komputer lain (lewat port web aplikasi):
 
