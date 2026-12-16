@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Truck, LogIn, Plus, Pencil, Trash2, X, Search, Wrench, CheckCircle2, AlertTriangle, ChevronDown, UserCog } from 'lucide-react'
 
-export type User = { id: string, username: string, name: string, role: string, role_label: string, active: boolean, created_at?: string }
+export type User = { id: string, username: string, name: string, role: string, role_label: string, active: boolean, created_at?: string, pages?: string[] }
 type Request = <T = any>(path: string, method?: string, body?: unknown) => Promise<T>
 type Repair = { id: string, plate: string, description: string, est_return: string, started_at: string, created_by: string, finished_at: string | null, finished_by: string | null, overdue: boolean }
 
@@ -175,6 +175,7 @@ export function AccountManager({ request, me, busy, onAction, onNotify }: {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [formError, setFormError] = useState('')
   const [query, setQuery] = useState('')
+  const [tab, setTab] = useState<'accounts' | 'access'>('accounts')
   async function refresh() { setUsers(await request('/users')) }
   useEffect(() => { onAction(refresh) }, [])
   const shown = users.filter(u => [u.username, u.name, u.role_label].join(' ').toLowerCase().includes(query.toLowerCase()))
@@ -191,7 +192,12 @@ export function AccountManager({ request, me, busy, onAction, onNotify }: {
     onAction(async () => { await request('/users/' + u.id, 'DELETE'); await refresh(); onNotify(`Akun ${u.username} dihapus.`) })
   }
   return <>
-    <section className="panel">
+    <div className="tabs" role="tablist">
+      <button role="tab" aria-selected={tab === 'accounts'} className={tab === 'accounts' ? 'active' : ''} onClick={() => setTab('accounts')}>Akun</button>
+      <button role="tab" aria-selected={tab === 'access'} className={tab === 'access' ? 'active' : ''} onClick={() => setTab('access')}>Akses Halaman per Peran</button>
+    </div>
+    {tab === 'access' && <RoleAccessPanel request={request} busy={busy} onAction={onAction} onNotify={onNotify} />}
+    {tab === 'accounts' && <section className="panel">
       <div className="panel-toolbar">
         <h2>Akun terdaftar <span className="count-chip">{users.length}</span></h2>
         <div className="toolbar-actions">
@@ -212,7 +218,7 @@ export function AccountManager({ request, me, busy, onAction, onNotify }: {
       </table>
         {shown.length === 0 && <div className="empty compact"><UserCog size={28} /><p>Tidak ada akun yang cocok.</p></div>}
       </div>
-    </section>
+    </section>}
     {draft && <div className="modal-backdrop" onKeyDown={e => { if (e.key === 'Escape') setDraft(null) }}>
       <section className="modal" role="dialog" aria-modal="true" aria-label={draft.id ? 'Edit akun' : 'Tambah akun'}>
         <div className="modal-title"><h2>{draft.id ? 'Edit akun ' + draft.username : 'Tambah akun'}</h2><button onClick={() => setDraft(null)} aria-label="Tutup"><X size={18} /></button></div>
@@ -232,4 +238,47 @@ export function AccountManager({ request, me, busy, onAction, onNotify }: {
       </section>
     </div>}
   </>
+}
+
+/* ---------- Akses halaman per peran ---------- */
+type Access = { pages: { id: string, label: string }[], roles: Record<string, string[]> }
+
+function RoleAccessPanel({ request, busy, onAction, onNotify }: {
+  request: Request, busy: boolean, onAction: (fn: () => Promise<void>) => Promise<void>, onNotify: (s: string) => void
+}) {
+  const [data, setData] = useState<Access | null>(null)
+  const [draft, setDraft] = useState<Record<string, string[]>>({})
+  const editable = ROLE_OPTIONS.filter(r => r.value !== 'admin')
+  useEffect(() => { onAction(async () => { const a: Access = await request('/role-access'); setData(a); setDraft(a.roles) }) }, [])
+  if (!data) return <section className="panel"><div className="empty compact"><p>Memuat pengaturan akses…</p></div></section>
+  const has = (role: string, page: string) => (draft[role] || []).includes(page)
+  const toggle = (role: string, page: string) => setDraft(d => ({ ...d, [role]: has(role, page) ? d[role].filter(p => p !== page) : [...(d[role] || []), page] }))
+  const dirty = editable.some(r => [...(draft[r.value] || [])].sort().join() !== [...(data.roles[r.value] || [])].sort().join())
+  function save() {
+    onAction(async () => {
+      const body = Object.fromEntries(editable.map(r => [r.value, draft[r.value] || []]))
+      const a: Access = await request('/role-access', 'PATCH', { roles: body })
+      setData(a); setDraft(a.roles); onNotify('Akses halaman diperbarui. Berlaku saat pengguna memuat ulang halaman atau login kembali.')
+    })
+  }
+  return <section className="panel">
+    <div className="panel-toolbar">
+      <h2>Akses halaman per peran</h2>
+      <div className="toolbar-actions">
+        <button disabled={!dirty || busy} onClick={() => setDraft(data.roles)}>Batalkan</button>
+        <button className="primary" disabled={!dirty || busy} onClick={save}>Simpan perubahan</button>
+      </div>
+    </div>
+    <p className="muted" style={{ padding: '0 16px' }}>Centang halaman yang boleh dibuka tiap peran. Admin selalu memiliki akses penuh, dan Kelola Akun hanya untuk Admin.</p>
+    <div className="table-scroll"><table>
+      <thead><tr><th>Halaman</th><th>Admin</th>{editable.map(r => <th key={r.value}>{r.label}</th>)}</tr></thead>
+      <tbody>{data.pages.map(p => <tr key={p.id}>
+        <td><strong>{p.label}</strong></td>
+        <td><input type="checkbox" checked disabled aria-label={`Admin: ${p.label}`} /></td>
+        {editable.map(r => <td key={r.value}><input type="checkbox" checked={has(r.value, p.id)} disabled={busy} onChange={() => toggle(r.value, p.id)} aria-label={`${r.label}: ${p.label}`} /></td>)}
+      </tr>)}
+        <tr><td><strong>Kelola Akun</strong></td><td><input type="checkbox" checked disabled aria-label="Admin: Kelola Akun" /></td>{editable.map(r => <td key={r.value}><input type="checkbox" disabled aria-label={`${r.label}: Kelola Akun`} /></td>)}</tr>
+      </tbody>
+    </table></div>
+  </section>
 }

@@ -54,6 +54,13 @@ async def host_and_key_access(request:Request,call_next):
     elif host not in app_hosts: return PlainTextResponse('Invalid host header',status_code=400)
     return await call_next(request)
 
+# Endpoints that belong to exactly one page; the page permission is enforced here, not only in the UI.
+def _page_for(method,path):
+    if path.startswith(('/api/v1/system/siod','/api/v1/system/integrations','/api/v1/system/api-access')): return 'integration'
+    if path.startswith('/api/v1/backups'): return 'backup'
+    if method!='GET' and path.startswith('/api/v1/system/radii'): return 'system'
+    return None
+
 OPEN_PATHS={'/api/v1/health','/api/v1/ready','/api/v1/auth/login',EXTERNAL_PATH}
 @app.middleware('http')
 async def require_login(request:Request,call_next):
@@ -64,6 +71,9 @@ async def require_login(request:Request,call_next):
         user=auth.user_for_token(request.cookies.get(auth.COOKIE))
         if not user: return JSONResponse({'code':'LOGIN_REQUIRED','message':'Silakan login terlebih dahulu.','retryable':False},status_code=401)
         request.state.user=user
+        needed=_page_for(request.method,path)
+        if needed and user['role']!='admin' and needed not in user['pages']:
+            return JSONResponse({'code':'FORBIDDEN','message':'Peran Anda tidak memiliki akses ke halaman ini.','retryable':False},status_code=403)
     return await call_next(request)
 origins=[f'http://{host}:{port}' for host in web_hosts for port in [settings.web_port,settings.api_port]]
 origins+=[f'{scheme}://{host}{port}' for host in public_hosts for scheme in ('http','https') for port in ('',f':{settings.web_port}')]
@@ -220,6 +230,25 @@ def delete_user(request:Request,user_id:str):
         auth.revoke_user_sessions(s,user.id);s.delete(user)
         audit(s,'user_deleted',{'username':user.username,'by':actor['username']})
     return {'saved':True}
+
+class RoleAccessInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    roles:dict[str,list[str]]
+
+@app.get('/api/v1/role-access')
+def get_role_access(request:Request):
+    need_role(request,'admin')
+    with Session() as s: return {'pages':[{'id':k,'label':v} for k,v in auth.PAGES.items()],'roles':auth.role_access(s)}
+
+@app.patch('/api/v1/role-access')
+def update_role_access(request:Request,data:RoleAccessInput):
+    actor=need_role(request,'admin')
+    if any(r not in auth.ROLES or r=='admin' for r in data.roles): raise HTTPException(422,'Peran tidak valid')
+    with Session.begin() as s:
+        try: roles=auth.save_role_access(s,{**auth.role_access(s),**data.roles})
+        except ValueError as error: raise HTTPException(422,str(error))
+        audit(s,'role_access_updated',{'roles':{r:roles[r] for r in data.roles},'by':actor['username']})
+    return {'pages':[{'id':k,'label':v} for k,v in auth.PAGES.items()],'roles':roles}
 
 REPAIR_ROLES=('admin','mekanik')
 class RepairInput(BaseModel):

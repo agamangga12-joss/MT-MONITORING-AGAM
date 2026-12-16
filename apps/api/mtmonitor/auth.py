@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, delete, func
-from .db import Session, User, UserSession
+from .db import Session, User, UserSession, get_kv, set_kv
 
 COOKIE = 'mt_session'
 ROLES = {'admin': 'Admin', 'dispatcher': 'Dispatcher', 'rtso': 'RTSO', 'mekanik': 'Mekanik'}
@@ -39,9 +39,37 @@ def check_password(value: str) -> str:
         raise ValueError('Password minimal 6 karakter, maksimal 128 karakter')
     return value
 
-def public_user(u: User) -> dict:
-    return {'id': u.id, 'username': u.username, 'name': u.name, 'role': u.role,
-            'role_label': ROLES.get(u.role, u.role), 'active': u.active, 'created_at': u.created_at}
+# Pages the admin can grant or withhold per role. 'accounts' (Kelola Akun) is admin-only and not listed.
+PAGES = {'monitor': 'Monitoring', 'vehicles': 'Master MT', 'spbus': 'Master SPBU', 'roads': 'Restricted Road',
+         'repairs': 'Daftar MT Rusak', 'system': 'Status Sistem', 'integration': 'Integration Setting',
+         'backup': 'Backup & Restore'}
+ADMIN_PAGES = [*PAGES, 'accounts']
+ACCESS_KEY = 'role_page_access'
+
+def role_access(s) -> dict:
+    """Pages per role. Admin always has everything; other roles default to every configurable page."""
+    stored = get_kv(s, ACCESS_KEY, None) or {}
+    out = {'admin': list(ADMIN_PAGES)}
+    for role in ROLES:
+        if role != 'admin':
+            out[role] = [p for p in PAGES if p in stored.get(role, list(PAGES))]
+    return out
+
+def save_role_access(s, roles: dict) -> dict:
+    clean = {}
+    for role in ROLES:
+        if role == 'admin': continue
+        pages = roles.get(role, [])
+        if any(p not in PAGES for p in pages): raise ValueError('Halaman tidak dikenal')
+        clean[role] = [p for p in PAGES if p in pages]
+    set_kv(s, ACCESS_KEY, clean)
+    return role_access(s)
+
+def public_user(u: User, s=None) -> dict:
+    d = {'id': u.id, 'username': u.username, 'name': u.name, 'role': u.role,
+         'role_label': ROLES.get(u.role, u.role), 'active': u.active, 'created_at': u.created_at}
+    if s is not None: d['pages'] = role_access(s).get(u.role, [])
+    return d
 
 def ensure_default_admin(s) -> None:
     """Create admin/admin123 only while no account exists at all."""
@@ -75,7 +103,7 @@ def login(username: str, password: str):
         s.execute(delete(UserSession).where(UserSession.expires_at < _now().isoformat()))
         s.add(UserSession(token_hash=_hash_token(token), user_id=user.id,
                           expires_at=(_now() + timedelta(hours=SESSION_HOURS)).isoformat()))
-        return token, public_user(user)
+        return token, public_user(user, s)
 
 def user_for_token(token: str | None):
     """Resolve a session cookie to a user dict (sliding expiry), or None."""
@@ -91,7 +119,7 @@ def user_for_token(token: str | None):
         if now - datetime.fromisoformat(row.last_seen) > timedelta(minutes=5):
             row.last_seen = now.isoformat()
             row.expires_at = (now + timedelta(hours=SESSION_HOURS)).isoformat()
-        return public_user(user)
+        return public_user(user, s)
 
 def logout(token: str | None) -> None:
     if not token: return

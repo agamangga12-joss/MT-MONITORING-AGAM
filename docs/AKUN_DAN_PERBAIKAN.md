@@ -10,6 +10,13 @@ Semua halaman dan endpoint `/api/v1/*` memerlukan login, kecuali `/health`, `/re
 | Dispatcher, RTSO | Semua menu operasional; Daftar MT Rusak hanya dilihat |
 | Mekanik | Sama seperti di atas, plus boleh menambah MT rusak dan menekan SELESAI PERBAIKAN |
 
+### Akses halaman per peran
+Admin mengatur halaman apa saja yang boleh dibuka tiap peran di **Kelola Akun > Akses Halaman per Peran**
+(matriks centang; Admin selalu penuh, Kelola Akun hanya untuk Admin). Bawaan: semua halaman kecuali Kelola Akun.
+Menu yang tidak diizinkan disembunyikan, dan endpoint khusus halaman Integration Setting, Backup & Restore
+serta ubah radius (Status Sistem) ditolak 403 di server. Perubahan berlaku saat pengguna memuat ulang halaman.
+API: `GET/PATCH /api/v1/role-access` (admin).
+
 Akun awal dibuat otomatis saat migrasi (`alembic upgrade head`) bila belum ada akun: `admin` / `admin123`.
 Password disimpan sebagai hash PBKDF2; sesi memakai cookie HttpOnly, berlaku 12 jam sejak aktivitas terakhir.
 Lima kali salah password membuat username tersebut dikunci 5 menit. Mengubah peran, menonaktifkan, mengganti

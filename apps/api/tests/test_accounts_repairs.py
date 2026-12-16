@@ -99,3 +99,20 @@ def test_allowed_public_host(monkeypatch):
     r=c.post('/api/v1/auth/login',headers={'host':'mt.example.test','origin':'https://mt.example.test'},json={'username':'admin','password':'admin123'})
     assert r.status_code==200
     assert c.post('/api/v1/auth/login',headers={'host':'mt.example.test','origin':'https://evil.example.test'},json={'username':'admin','password':'admin123'}).status_code==403
+
+def test_admin_manages_role_page_access():
+    admin=login_as('admin','admin123')
+    make_user(admin,'sari','dispatcher')
+    sari=login_as('sari','secret1')
+    assert 'integration' in sari.get('/api/v1/auth/me').json()['user']['pages']  # default: all but accounts
+    assert 'accounts' not in sari.get('/api/v1/auth/me').json()['user']['pages']
+    assert sari.get('/api/v1/role-access').status_code==403
+    assert sari.patch('/api/v1/role-access',json={'roles':{'dispatcher':[]}}).status_code==403
+    r=admin.patch('/api/v1/role-access',json={'roles':{'dispatcher':['monitor','repairs']}})
+    assert r.status_code==200 and r.json()['roles']['dispatcher']==['monitor','repairs'] and 'backup' in r.json()['roles']['rtso']
+    assert sari.get('/api/v1/auth/me').json()['user']['pages']==['monitor','repairs']
+    assert sari.get('/api/v1/backups').status_code==403      # enforced server-side
+    assert sari.get('/api/v1/system/api-access').status_code==403
+    assert admin.get('/api/v1/backups').status_code==200
+    assert admin.patch('/api/v1/role-access',json={'roles':{'admin':[]}}).status_code==422
+    assert admin.patch('/api/v1/role-access',json={'roles':{'rtso':['accounts']}}).status_code==422
